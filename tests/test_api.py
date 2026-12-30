@@ -25,6 +25,7 @@ def test_health_is_public(client):
 def test_inspect_requires_api_key(client):
     response = client.post("/v1/inspect", json={"client_id": "demo", "payload": {}})
     assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "ApiKey"
 
 
 def test_valid_request_is_accepted(client):
@@ -56,11 +57,13 @@ def test_invalid_client_id_is_rejected(client):
     assert response.status_code == 422
 
 
-def test_rate_limit_returns_429(client):
+def test_rate_limit_returns_429_with_retry_after(client):
     payload = {"client_id": "demo", "payload": {}}
     assert client.post("/v1/inspect", headers=headers(), json=payload).status_code == 200
     assert client.post("/v1/inspect", headers=headers(), json=payload).status_code == 200
-    assert client.post("/v1/inspect", headers=headers(), json=payload).status_code == 429
+    response = client.post("/v1/inspect", headers=headers(), json=payload)
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "60"
 
 
 def test_events_endpoint_requires_authentication(client):
@@ -91,3 +94,26 @@ def test_authentication_failure_does_not_log_supplied_secret(client):
     )
     events = client.get("/v1/events", headers=headers()).json()["events"]
     assert "wrong-sensitive-value" not in str(events)
+
+
+def test_rate_limit_storage_has_a_hard_client_bound():
+    state = SecurityState("test-secret-key-with-more-than-24-chars", 1, 10, max_clients=2)
+    assert state.allow_request("client-a", now=10)
+    assert state.allow_request("client-b", now=10)
+    assert state.allow_request("client-c", now=10)
+    assert state.tracked_client_count == 2
+    # client-a was evicted when the bounded store filled.
+    assert state.allow_request("client-a", now=11)
+    assert state.tracked_client_count == 2
+
+
+def test_rate_limit_window_expires_old_requests():
+    state = SecurityState("test-secret-key-with-more-than-24-chars", 1, 10)
+    assert state.allow_request("client-a", now=10)
+    assert not state.allow_request("client-a", now=20)
+    assert state.allow_request("client-a", now=71)
+
+
+def test_security_state_rejects_invalid_limits():
+    with pytest.raises(ValueError):
+        SecurityState("secret", 0, 10)
