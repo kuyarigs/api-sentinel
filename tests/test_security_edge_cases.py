@@ -83,3 +83,23 @@ def test_settings_accept_valid_key_and_defaults(monkeypatch):
     assert settings["event_limit"] == 500
     assert settings["max_clients"] == 10_000
     assert settings["max_request_bytes"] == 1_048_576
+    assert settings["auth_failure_limit"] == 5
+    assert settings["auth_failure_window"] == 60
+
+
+def test_settings_accept_auth_throttle_overrides(monkeypatch):
+    monkeypatch.setenv("API_SENTINEL_KEY", VALID_KEY)
+    monkeypatch.setenv("API_SENTINEL_AUTH_FAILURE_LIMIT", "8")
+    monkeypatch.setenv("API_SENTINEL_AUTH_FAILURE_WINDOW", "120")
+    settings = get_settings()
+    assert settings["auth_failure_limit"] == 8
+    assert settings["auth_failure_window"] == 120
+
+
+@pytest.mark.parametrize("name", ["API_SENTINEL_AUTH_FAILURE_LIMIT", "API_SENTINEL_AUTH_FAILURE_WINDOW"])
+@pytest.mark.parametrize("raw", ["0", "-1", "invalid"])
+def test_auth_throttle_settings_reject_invalid_values(monkeypatch, name, raw):
+    monkeypatch.setenv("API_SENTINEL_KEY", VALID_KEY)
+    monkeypatch.setenv(name, raw)
+    with pytest.raises(RuntimeError, match=name):
+        get_settings()
