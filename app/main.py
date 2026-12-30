@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any, Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import JSONResponse
 
-from app.config import get_settings
+from app.config import get_settings, positive_int
 from app.security import SecurityState
 
 
@@ -34,8 +35,7 @@ class RequestBodyLimitMiddleware:
             if message["type"] != "http.request":
                 continue
 
-            body = message.get("body", b"")
-            total += len(body)
+            total += len(message.get("body", b""))
             if total > self.max_body_bytes:
                 response = JSONResponse(
                     status_code=413,
@@ -61,14 +61,13 @@ class RequestBodyLimitMiddleware:
         await self.app(scope, replay_receive, send)
 
 
-class InspectRequest(__import__("pydantic").BaseModel):
-    from pydantic import ConfigDict, Field
+class InspectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     client_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
     payload: dict[str, Any] = Field(max_length=50)
 
 
-class InspectResponse(__import__("pydantic").BaseModel):
+class InspectResponse(BaseModel):
     accepted: bool
     client_id: str
     payload_keys: list[str]
@@ -150,4 +149,6 @@ def create_app(state: SecurityState | None = None, max_request_bytes: int = 1_04
     return app
 
 
-app = create_app()
+app = create_app(
+    max_request_bytes=positive_int("API_SENTINEL_MAX_REQUEST_BYTES", 1_048_576)
+)
