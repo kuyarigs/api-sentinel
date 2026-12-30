@@ -6,14 +6,16 @@ API Sentinel is a Python REST API demonstrating defensive request handling, API-
 
 ## Status and scope
 
-Version 1.2.0. This is a portfolio and learning demonstration, not a production security gateway. It uses process-local in-memory state; rate limits and audit events reset on restart and are not shared between workers or machines.
+Version 1.3.0. This is a portfolio and learning demonstration, not a production security gateway. It uses process-local in-memory state; rate limits and audit events reset on restart and are not shared between workers or machines.
 
 ## Features
 
 - FastAPI REST API and generated OpenAPI documentation
 - API-key authentication with constant-time comparison
+- Independent per-peer throttling for failed API-key attempts
+- Configurable failed-authentication threshold and rolling time window
 - Per-client rolling 60-second request limits
-- Bounded rate-limit client tracking to prevent unbounded in-memory growth
+- Bounded rate-limit and authentication-failure tracking
 - Request-body byte limit enforced by ASGI middleware
 - Strict request schema validation
 - Bounded in-memory security event history
@@ -46,8 +48,10 @@ Optional configuration:
 
 - `API_SENTINEL_RATE_LIMIT`: requests per client per rolling 60-second window (default 30).
 - `API_SENTINEL_EVENT_LIMIT`: maximum audit events retained (default 500).
-- `API_SENTINEL_MAX_CLIENTS`: maximum tracked client IDs (default 10,000).
+- `API_SENTINEL_MAX_CLIENTS`: maximum tracked client IDs and authentication peers (default 10,000).
 - `API_SENTINEL_MAX_REQUEST_BYTES`: maximum HTTP request body size in bytes (default 1,048,576; 1 MiB).
+- `API_SENTINEL_AUTH_FAILURE_LIMIT`: failed API-key attempts allowed per peer before throttling (default 5).
+- `API_SENTINEL_AUTH_FAILURE_WINDOW`: failed-authentication rolling window in seconds (default 60).
 
 Start the development server:
 
@@ -87,18 +91,22 @@ Successful response:
 }
 ```
 
-An invalid or missing key returns HTTP 401. A request above the configured per-client limit returns HTTP 429 with a `Retry-After: 60` header. Invalid request bodies are rejected with HTTP 422. A body exceeding the configured byte limit returns HTTP 413 before endpoint validation.
+Invalid or missing credentials return HTTP 401 until the per-peer failed-authentication threshold is reached. Further attempts return HTTP 429 with a `Retry-After` header. Successful authentication clears that peer's failure counter. A request above the configured per-client limit returns HTTP 429. Invalid request bodies return HTTP 422. A body exceeding the configured byte limit returns HTTP 413.
 
 ## Security documentation
 
 - [Security assessment and threat model](SECURITY.md)
 - [Deployment and operations guide](DEPLOYMENT.md)
 
-The assessment documents the trust boundaries, threats, existing controls, and residual risks. The deployment guide covers configuration and operational safeguards. Neither document is a production security certification.
+The assessment documents trust boundaries, threats, controls, and residual risks. The deployment guide covers configuration and operational safeguards. Neither document is a production security certification.
 
 ## Security design notes
 
 - API keys are compared using `hmac.compare_digest`.
+- Failed API-key attempts are tracked separately by the direct peer address and throttled using a bounded rolling window. Successful authentication clears that peer's failure history.
+- The failed-authentication limiter is independent of the valid-client request quota, so failed attempts do not consume a legitimate client's inspection quota.
+- When deployed behind a reverse proxy, configure trusted proxy handling at the ASGI server/ingress boundary. Do not blindly trust client-supplied `X-Forwarded-For` values; otherwise attackers may spoof peer identity and bypass per-peer throttling.
+- The failed-authentication limiter is process-local, bounded, and subject to eviction under high peer churn. Multiple workers do not share counters.
 - Startup rejects missing, short, placeholder, or whitespace-padded API keys.
 - Request bodies are buffered only up to the configured maximum; oversized bodies receive HTTP 413.
 - Request bodies reject unknown top-level fields; client IDs and payload key counts are bounded.
