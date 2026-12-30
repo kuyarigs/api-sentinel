@@ -39,7 +39,7 @@ Set a random API key of at least 24 characters. Do not reuse a real password.
 # macOS/Linux
 export API_SENTINEL_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 # Windows PowerShell
-$env:API_SENTINEL_KEY = [Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Maximum 256 }))
+$env:API_SENTINEL_KEY = python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
 Optional configuration:
@@ -88,6 +88,13 @@ Successful response:
 ```
 
 An invalid or missing key returns HTTP 401. A request above the configured per-client limit returns HTTP 429 with a `Retry-After: 60` header. Invalid request bodies are rejected with HTTP 422. A body exceeding the configured byte limit returns HTTP 413 before endpoint validation.
+
+## Security documentation
+
+- [Security assessment and threat model](SECURITY.md)
+- [Deployment and operations guide](DEPLOYMENT.md)
+
+The assessment documents the trust boundaries, threats, existing controls, and residual risks. The deployment guide covers configuration and operational safeguards. Neither document is a production security certification.
 
 ## Security design notes
 
