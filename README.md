@@ -6,7 +6,7 @@ API Sentinel is a Python REST API demonstrating defensive request handling, API-
 
 ## Status and scope
 
-Version 1.1.0. This is a portfolio and learning demonstration, not a production security gateway. It uses process-local in-memory state; rate limits and audit events reset on restart and are not shared between workers or machines.
+Version 1.2.0. This is a portfolio and learning demonstration, not a production security gateway. It uses process-local in-memory state; rate limits and audit events reset on restart and are not shared between workers or machines.
 
 ## Features
 
@@ -14,6 +14,7 @@ Version 1.1.0. This is a portfolio and learning demonstration, not a production 
 - API-key authentication with constant-time comparison
 - Per-client rolling 60-second request limits
 - Bounded rate-limit client tracking to prevent unbounded in-memory growth
+- Request-body byte limit enforced by ASGI middleware
 - Strict request schema validation
 - Bounded in-memory security event history
 - No credential values written to audit events
@@ -46,6 +47,7 @@ Optional configuration:
 - `API_SENTINEL_RATE_LIMIT`: requests per client per rolling 60-second window (default 30).
 - `API_SENTINEL_EVENT_LIMIT`: maximum audit events retained (default 500).
 - `API_SENTINEL_MAX_CLIENTS`: maximum tracked client IDs (default 10,000).
+- `API_SENTINEL_MAX_REQUEST_BYTES`: maximum HTTP request body size in bytes (default 1,048,576; 1 MiB).
 
 Start the development server:
 
@@ -85,18 +87,19 @@ Successful response:
 }
 ```
 
-An invalid or missing key returns HTTP 401. A request above the configured per-client limit returns HTTP 429 with a `Retry-After: 60` header. Invalid request bodies are rejected with HTTP 422.
+An invalid or missing key returns HTTP 401. A request above the configured per-client limit returns HTTP 429 with a `Retry-After: 60` header. Invalid request bodies are rejected with HTTP 422. A body exceeding the configured byte limit returns HTTP 413 before endpoint validation.
 
 ## Security design notes
 
 - API keys are compared using `hmac.compare_digest`.
 - Startup rejects missing, short, placeholder, or whitespace-padded API keys.
+- Request bodies are buffered only up to the configured maximum; oversized bodies receive HTTP 413.
 - Request bodies reject unknown top-level fields; client IDs and payload key counts are bounded.
 - Rate-limit tracking uses a bounded least-recently-used client map. When full, the oldest client entry is evicted; this is a memory-safety tradeoff, not a durable identity-based quota.
 - Audit history is bounded, and supplied credential values are never included in authentication-failure event details.
 - Use TLS in any deployed environment. The local development server does not configure HTTPS.
 - For production, replace the shared static key with managed identities and rotated credentials, use a distributed rate-limit store, and send audit events to protected durable storage.
-- Add upstream request-body size limits, monitoring, and deployment-specific abuse controls before exposing the service publicly.
+- Configure an upstream proxy/server body-size limit as defense in depth, and use deployment-specific monitoring and abuse controls before exposing the service publicly.
 - Do not submit personal, confidential, or regulated information to this demonstration API.
 
 ## Tests
