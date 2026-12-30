@@ -33,6 +33,7 @@ def create_app(state: SecurityState | None = None) -> FastAPI:
                 str(settings["api_key"]),
                 int(settings["rate_limit"]),
                 int(settings["event_limit"]),
+                int(settings["max_clients"]),
             )
         else:
             app.state.security = state
@@ -40,9 +41,8 @@ def create_app(state: SecurityState | None = None) -> FastAPI:
 
     app = FastAPI(
         title="API Sentinel",
-        version="1.0.0",
+        version="1.1.0",
         description="A defensive API request-validation and security-audit demonstration.",
-        lifespan=lifespan,
     )
 
     def get_security(request: Request) -> SecurityState:
@@ -54,7 +54,11 @@ def create_app(state: SecurityState | None = None) -> FastAPI:
     ) -> SecurityState:
         if not security.authenticate(x_api_key):
             security.record_event("authentication_failure", "unknown", "Missing or invalid API key")
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid API key",
+                headers={"WWW-Authenticate": "ApiKey"},
+            )
         return security
 
     @app.get("/health")
@@ -68,7 +72,11 @@ def create_app(state: SecurityState | None = None) -> FastAPI:
     ) -> InspectResponse:
         if not security.allow_request(body.client_id):
             security.record_event("rate_limit", body.client_id, "Request limit exceeded")
-            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Rate limit exceeded",
+                headers={"Retry-After": "60"},
+            )
         security.record_event("request_accepted", body.client_id, "Validated request inspected")
         return InspectResponse(
             accepted=True,
