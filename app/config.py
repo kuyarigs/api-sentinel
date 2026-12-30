@@ -19,10 +19,11 @@ def positive_int(name: str, default: int) -> int:
 
 def get_settings() -> dict[str, int | str]:
     key = os.getenv("API_SENTINEL_KEY", "")
-    if len(key) < 24 or key.startswith("replace-with-"):
-        raise RuntimeError("Set API_SENTINEL_KEY to a secret of at least 24 characters.")
+    if len(key) < 24 or key.startswith("replace-with-") or key.strip() != key:
+        raise RuntimeError("Set API_SENTINEL_KEY to a non-placeholder secret of at least 24 characters.")
     return {
         "api_key": key,
         "rate_limit": positive_int("API_SENTINEL_RATE_LIMIT", 30),
         "event_limit": positive_int("API_SENTINEL_EVENT_LIMIT", 500),
+        "max_clients": positive_int("API_SENTINEL_MAX_CLIENTS", 10_000),
     }
