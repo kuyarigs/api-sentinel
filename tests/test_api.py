@@ -102,7 +102,6 @@ def test_rate_limit_storage_has_a_hard_client_bound():
     assert state.allow_request("client-b", now=10)
     assert state.allow_request("client-c", now=10)
     assert state.tracked_client_count == 2
-    # client-a was evicted when the bounded store filled.
     assert state.allow_request("client-a", now=11)
     assert state.tracked_client_count == 2
 
@@ -117,3 +116,26 @@ def test_rate_limit_window_expires_old_requests():
 def test_security_state_rejects_invalid_limits():
     with pytest.raises(ValueError):
         SecurityState("secret", 0, 10)
+
+
+def test_request_body_limit_rejects_oversized_body():
+    state = SecurityState("test-secret-key-with-more-than-24-chars", 2, 20)
+    with TestClient(create_app(state, max_request_bytes=128)) as test_client:
+        response = test_client.post(
+            "/v1/inspect",
+            headers=headers(),
+            json={"client_id": "demo", "payload": {"data": "x" * 200}},
+        )
+    assert response.status_code == 413
+    assert "size limit" in response.json()["detail"]
+
+
+def test_request_body_limit_allows_body_within_limit():
+    state = SecurityState("test-secret-key-with-more-than-24-chars", 2, 20)
+    with TestClient(create_app(state, max_request_bytes=512)) as test_client:
+        response = test_client.post(
+            "/v1/inspect",
+            headers=headers(),
+            json={"client_id": "demo", "payload": {"action": "status"}},
+        )
+    assert response.status_code == 200
