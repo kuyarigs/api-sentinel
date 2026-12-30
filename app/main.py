@@ -84,6 +84,8 @@ def create_app(state: SecurityState | None = None, max_request_bytes: int = 1_04
                 int(settings["rate_limit"]),
                 int(settings["event_limit"]),
                 int(settings["max_clients"]),
+                int(settings["auth_failure_limit"]),
+                int(settings["auth_failure_window"]),
             )
         else:
             app.state.security = state
@@ -91,7 +93,7 @@ def create_app(state: SecurityState | None = None, max_request_bytes: int = 1_04
 
     app = FastAPI(
         title="API Sentinel",
-        version="1.2.0",
+        version="1.3.0",
         description="A defensive API request-validation and security-audit demonstration.",
         lifespan=lifespan,
     )
@@ -101,16 +103,26 @@ def create_app(state: SecurityState | None = None, max_request_bytes: int = 1_04
         return request.app.state.security
 
     def require_api_key(
+        request: Request,
         x_api_key: Annotated[str | None, Header()] = None,
         security: SecurityState = Depends(get_security),
     ) -> SecurityState:
+        peer_id = request.client.host if request.client is not None else "unknown-peer"
         if not security.authenticate(x_api_key):
+            retry_after = security.record_auth_failure(peer_id)
             security.record_event("authentication_failure", "unknown", "Missing or invalid API key")
+            if retry_after is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many failed authentication attempts",
+                    headers={"Retry-After": str(retry_after)},
+                )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid API key",
                 headers={"WWW-Authenticate": "ApiKey"},
             )
+        security.clear_auth_failures(peer_id)
         return security
 
     @app.get("/health")
