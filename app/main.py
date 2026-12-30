@@ -2,29 +2,80 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from starlette.responses import JSONResponse
 
 from app.config import get_settings
 from app.security import SecurityState
 
 
-class InspectRequest(BaseModel):
+class RequestBodyLimitMiddleware:
+    """Buffer HTTP request bodies only up to a configured byte limit."""
+
+    def __init__(self, app: Callable[..., Any], max_body_bytes: int) -> None:
+        if max_body_bytes < 1:
+            raise ValueError("max_body_bytes must be positive")
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    async def __call__(self, scope: dict[str, Any], receive: Callable[..., Any], send: Callable[..., Any]) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        chunks: list[dict[str, Any]] = []
+        total = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+
+            body = message.get("body", b"")
+            total += len(body)
+            if total > self.max_body_bytes:
+                response = JSONResponse(
+                    status_code=413,
+                    content={"detail": "Request body exceeds the configured size limit."},
+                )
+                await response(scope, receive, send)
+                return
+
+            chunks.append(message)
+            if not message.get("more_body", False):
+                break
+
+        chunk_index = 0
+
+        async def replay_receive() -> dict[str, Any]:
+            nonlocal chunk_index
+            if chunk_index < len(chunks):
+                message = chunks[chunk_index]
+                chunk_index += 1
+                return message
+            return await receive()
+
+        await self.app(scope, replay_receive, send)
+
+
+class InspectRequest(__import__("pydantic").BaseModel):
+    from pydantic import ConfigDict, Field
     model_config = ConfigDict(extra="forbid")
     client_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
     payload: dict[str, Any] = Field(max_length=50)
 
 
-class InspectResponse(BaseModel):
+class InspectResponse(__import__("pydantic").BaseModel):
     accepted: bool
     client_id: str
     payload_keys: list[str]
     message: str
 
 
-def create_app(state: SecurityState | None = None) -> FastAPI:
+def create_app(state: SecurityState | None = None, max_request_bytes: int = 1_048_576) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if state is None:
@@ -41,10 +92,11 @@ def create_app(state: SecurityState | None = None) -> FastAPI:
 
     app = FastAPI(
         title="API Sentinel",
-        version="1.1.0",
+        version="1.2.0",
         description="A defensive API request-validation and security-audit demonstration.",
         lifespan=lifespan,
     )
+    app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=max_request_bytes)
 
     def get_security(request: Request) -> SecurityState:
         return request.app.state.security
