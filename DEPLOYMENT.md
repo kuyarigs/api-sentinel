@@ -13,8 +13,10 @@ Optional positive integer settings:
 |---|---:|---|
 | `API_SENTINEL_RATE_LIMIT` | 30 | Requests per client ID in a rolling 60-second window |
 | `API_SENTINEL_EVENT_LIMIT` | 500 | Maximum audit events retained in process memory |
-| `API_SENTINEL_MAX_CLIENTS` | 10,000 | Maximum client IDs held by the in-memory rate limiter |
+| `API_SENTINEL_MAX_CLIENTS` | 10,000 | Maximum tracked client IDs and authentication peers |
 | `API_SENTINEL_MAX_REQUEST_BYTES` | 1,048,576 | Maximum request-body size in bytes (1 MiB) |
+| `API_SENTINEL_AUTH_FAILURE_LIMIT` | 5 | Failed API-key attempts per peer before throttling |
+| `API_SENTINEL_AUTH_FAILURE_WINDOW` | 60 | Failed-authentication rolling window in seconds |
 
 Invalid or non-positive integer settings cause startup configuration to fail.
 
@@ -61,18 +63,27 @@ For any hosted deployment:
 - Avoid logging authorization headers, API keys, or request payloads containing sensitive data.
 - Monitor 401, 413, 422, and 429 response rates and application resource usage.
 
-## 5. Multi-worker warning
+## 5. Authentication throttling and proxy identity
 
-The current rate limiter and audit history are process-local. Multiple workers or replicas each maintain separate counters and event histories. Restarting a process clears both. Do not represent these controls as a global quota or durable audit trail.
+Failed API-key attempts are limited by the direct peer address observed by the ASGI application. The default is five failures in 60 seconds, after which the peer receives HTTP 429 and a `Retry-After` header. A successful authentication clears that peer's failure counter.
+
+When behind a reverse proxy, configure trusted proxy handling using an explicit proxy allowlist. Do not trust arbitrary `X-Forwarded-For` or other client-supplied forwarding headers. Incorrect proxy configuration can cause all users to share one peer identity or allow spoofed identities.
+
+The authentication-failure limiter is process-local and bounded. It is not a distributed brute-force defense and can be bypassed by a distributed attacker or state eviction under high peer churn. Keep edge/WAF throttling enabled for hosted deployments.
+
+## 6. Multi-worker warning
+
+The current rate limiter, failed-authentication tracking, and audit history are process-local. Multiple workers or replicas each maintain separate counters and event histories. Restarting a process clears them. Do not represent these controls as global quotas or durable audit trails.
 
 For multi-worker deployment, move rate-limit state to a shared atomic backend and audit events to protected durable storage before relying on them operationally.
 
-## 6. Readiness checklist
+## 7. Readiness checklist
 
 - [ ] Unique API key injected from a secret manager.
 - [ ] HTTPS enforced at ingress.
 - [ ] Edge body-size and timeout limits configured.
 - [ ] Ingress access restricted.
+- [ ] Trusted proxy allowlist and client-IP handling configured.
 - [ ] Debug/reload disabled.
 - [ ] No secrets in source, logs, or CI output.
 - [ ] Dependency updates and vulnerability alerts enabled.
