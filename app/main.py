@@ -43,6 +43,7 @@ def create_app(state: SecurityState | None = None) -> FastAPI:
         title="API Sentinel",
         version="1.1.0",
         description="A defensive API request-validation and security-audit demonstration.",
+        lifespan=lifespan,
     )
 
     def get_security(request: Request) -> SecurityState:
